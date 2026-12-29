@@ -423,6 +423,10 @@ class Window:
                                 width=self.px(width))
 
     def button(self, parent, text, command, accent=False):
+        if SYSTEM == "Darwin":   # Mac buttons ignore bg, so keep their own colors
+            return self.tk.Button(parent, text=text, command=command,
+                                  font=self.font(13, accent),
+                                  highlightbackground=BG)
         return self.tk.Button(
             parent, text=text, command=command, font=self.font(13, accent),
             bg=ACCENT if accent else CARD, fg="#000000" if accent else TEXT,
