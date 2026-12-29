@@ -2,6 +2,8 @@
 
 Shows how many watts your computer is using and what that costs.
 
+![Power Monitor window, with sample data](screenshot.png)
+
 ## Run it
 
 1. Install Python 3 from https://www.python.org/downloads/ (Windows: tick "Add Python to PATH").
