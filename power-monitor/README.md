@@ -2,7 +2,7 @@
 
 Shows how many watts your computer is using and what that costs.
 
-![Power Monitor window, with sample data](screenshot.png)
+![Power Monitor and its history window, with sample data](screenshot.png)
 
 ## Run it
 
@@ -25,6 +25,21 @@ examples for one winter time-of-use plan:
 
 Update them when your plan changes season. On a flat rate, enter the same price
 three times, or run with `--price 0.30`.
+
+## History
+
+Power Monitor saves the energy, cost and running time of each day, split by rate.
+Click **History** for the monthly view, or **Export for Excel** for a spreadsheet.
+
+- It records only while the app is open or minimized. Closing the window stops it.
+- To have it open by itself, tick **Start at login** in **Settings**.
+- Costs use the rates and settings in force at the time. Later changes don't alter
+  past days.
+- Everything stays on your computer, in the `.power_monitor` folder in your home
+  folder.
+
+To update, close the app, then run the new `power_monitor.py` once. That also
+updates the copy that starts at login.
 
 ## How accurate is it?
 

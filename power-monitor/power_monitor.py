@@ -8,19 +8,24 @@ Uses real sensors where the computer has them and estimates the rest.
 Needs only Python 3.8+.
 """
 import argparse
+import calendar
 import collections
+import csv
 import ctypes
 import glob
 import json
 import os
 import platform
+import plistlib
 import shutil
 import subprocess
+import sys
 import threading
 import time
 
 SYSTEM = platform.system()
 CONFIG_PATH = os.path.join(os.path.expanduser("~"), ".power_monitor.json")
+DATA_DIR = os.path.join(os.path.expanduser("~"), ".power_monitor")
 INTERVAL = 2.0
 
 # Each rate runs from its start hour (24-hour clock) until the next one starts.
@@ -253,9 +258,187 @@ def clock(hour):
     return f"{h % 12 or 12}{f':{m:02d}' if m else ''} {'PM' if h >= 12 else 'AM'}"
 
 
+# ---------------------------------------------------------------- history
+
+class History:
+    """Energy, cost and running time for each day and rate, kept on disk.
+
+    days = {"2026-12-29": {"low": [kWh, cost, seconds], ...}, ...}
+    """
+
+    def __init__(self, path):
+        self.path = path
+        self.problem = ""
+        self.readable = True
+        self.lock = threading.Lock()
+        self.saved_at = time.monotonic()
+        self.days = self.load()
+
+    def load(self):
+        try:
+            with open(self.path, encoding="utf-8") as f:
+                raw = json.load(f)
+            return {day: {key: [float(v) for v in rates[key]]
+                          for key, _ in RATES if len(rates.get(key, ())) == 3}
+                    for day, rates in raw.items()}
+        except FileNotFoundError:
+            return {}
+        except OSError as err:   # it may be fine later, so never overwrite it
+            self.readable = False
+            self.problem = f"History can't be read: {err.strerror}"
+            return {}
+        except (ValueError, TypeError, AttributeError):
+            spare = f"{self.path}.damaged-{int(time.time())}"
+            try:
+                os.replace(self.path, spare)
+                self.problem = "Old history was damaged and set aside"
+            except OSError:
+                self.readable = False
+                self.problem = "History file is damaged"
+            return {}
+
+    def add(self, key, kwh, cost, seconds):
+        with self.lock:
+            day = self.days.setdefault(time.strftime("%Y-%m-%d"), {})
+            entry = day.setdefault(key, [0.0, 0.0, 0.0])
+            for i, value in enumerate((kwh, cost, seconds)):
+                entry[i] += value
+        if time.monotonic() - self.saved_at >= 60:
+            self.save()
+
+    def save(self):
+        with self.lock:
+            self.saved_at = time.monotonic()
+            if not self.readable:
+                return
+            try:                 # write a new file, then swap it in whole
+                with open(self.path + ".new", "w", encoding="utf-8") as f:
+                    json.dump(self.days, f)
+                os.replace(self.path + ".new", self.path)
+                if self.problem.startswith("History not saved"):
+                    self.problem = ""
+            except OSError as err:
+                self.problem = f"History not saved: {err.strerror}"
+
+    def snapshot(self, prefix=""):
+        """A copy of the days whose date starts with prefix, oldest first."""
+        with self.lock:
+            return {day: {key: list(v) for key, v in self.days[day].items()}
+                    for day in sorted(self.days) if day.startswith(prefix)}
+
+
+def add_up(entries):
+    """Total [kWh, cost, seconds] of several entries."""
+    return [sum(column) for column in zip([0, 0, 0], *entries)]
+
+
+def write_csv(days, path):
+    with open(path, "w", newline="", encoding="utf-8-sig") as f:
+        out = csv.writer(f)
+        out.writerow(["Date", "Hours on", "kWh", "Cost"] + [
+            f"{name} {unit}" for _, name in RATES for unit in ("kWh", "cost")])
+        for day, rates in days.items():
+            kwh, cost, seconds = add_up(rates.values())
+            row = [day, round(seconds / 3600, 2), round(kwh, 4), round(cost, 4)]
+            for key, _ in RATES:
+                part = rates.get(key, [0, 0, 0])
+                row += [round(part[0], 4), round(part[1], 4)]
+            out.writerow(row)
+
+
+def claim_recording():
+    """Lock held by the one copy of the app that records; None if taken."""
+    os.makedirs(DATA_DIR, exist_ok=True)
+    handle = open(os.path.join(DATA_DIR, "lock"), "a+")
+    try:
+        if SYSTEM == "Windows":
+            import msvcrt
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        handle.close()
+        return None
+    return handle
+
+
+# ---------------------------------------------------------------- start at login
+
+RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+LOGIN_NAME = "PowerMonitor"
+
+
+def login_file():
+    home = os.path.expanduser("~")
+    if SYSTEM == "Darwin":
+        return os.path.join(home, "Library/LaunchAgents/local.powermonitor.plist")
+    return os.path.join(home, ".config/autostart/power-monitor.desktop")
+
+
+def login_enabled():
+    if SYSTEM != "Windows":
+        return os.path.exists(login_file())
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as key:
+            winreg.QueryValueEx(key, LOGIN_NAME)
+        return True
+    except OSError:
+        return False
+
+
+def set_login(on):
+    """Turn starting at login on or off. Raises OSError if it can't."""
+    if not on:
+        if not login_enabled():
+            return
+        if SYSTEM == "Windows":
+            import winreg
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY, 0,
+                                winreg.KEY_SET_VALUE) as key:
+                winreg.DeleteValue(key, LOGIN_NAME)
+        else:
+            os.remove(login_file())
+        return
+
+    if SYSTEM == "Windows" and "WindowsApps" in sys.base_prefix:
+        raise OSError("start at login needs Python from python.org")
+    # Run from a copy, so it still works if the download is moved or deleted.
+    os.makedirs(DATA_DIR, exist_ok=True)
+    script = os.path.join(DATA_DIR, "power_monitor.py")
+    source = os.path.abspath(__file__)
+    if os.path.realpath(source) != os.path.realpath(script):
+        shutil.copyfile(source, script)
+    if SYSTEM == "Windows":
+        import winreg
+        python = os.path.join(os.path.dirname(sys.executable), "pythonw.exe")
+        if not os.path.exists(python):
+            python = sys.executable
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as key:
+            winreg.SetValueEx(key, LOGIN_NAME, 0, winreg.REG_SZ,
+                              f'"{python}" "{script}" --background')
+        return
+    os.makedirs(os.path.dirname(login_file()), exist_ok=True)
+    if SYSTEM == "Darwin":
+        with open(login_file(), "wb") as f:
+            plistlib.dump({"Label": "local.powermonitor", "RunAtLoad": True,
+                           "ProcessType": "Interactive",
+                           "ProgramArguments": [sys.executable, script,
+                                                "--background"]}, f)
+    else:
+        with open(login_file(), "w") as f:
+            f.write("[Desktop Entry]\nType=Application\nName=Power Monitor\n"
+                    f'Exec="{sys.executable}" "{script}" --background\n')
+
+
+# ---------------------------------------------------------------- meter
+
 class Meter:
-    def __init__(self, cfg, battery):
+    def __init__(self, cfg, battery, history=None):
         self.cfg = cfg
+        self.history = history
         self.battery = battery   # without one, skip the slow battery check
         self.cpu, self.rapl = CpuLoad(), Rapl()
         self.kwh = 0.0
@@ -282,7 +465,10 @@ class Meter:
                 used = watts * dt / 3.6e6
                 key = rate_at(self.cfg, hour_now())[2]
                 self.kwh += used
-                self.cost += used * self.cfg[key + "_price"]
+                cost = used * self.cfg[key + "_price"]
+                self.cost += cost
+                if self.history:
+                    self.history.add(key, used, cost, dt)
                 self.seconds += dt
         self.last = now
         return {"watts": watts, "load": load, "source": source}
@@ -370,34 +556,8 @@ WIDTH, HEIGHT, PAD = 460, 640, 20
 FONT = {"Windows": "Segoe UI", "Darwin": "Helvetica Neue"}.get(SYSTEM, "DejaVu Sans")
 
 
-class Window:
-    def __init__(self, meter):
-        import tkinter as tk
-        self.tk, self.meter = tk, meter
-        if SYSTEM == "Windows":  # draw sharply on high-resolution screens
-            try:
-                ctypes.windll.shcore.SetProcessDpiAwareness(1)
-            except (AttributeError, OSError):
-                pass
-        self.root = root = tk.Tk()
-        root.title("Power Monitor")
-        root.configure(bg=BG)
-        root.resizable(False, False)
-        self.scale = max(root.winfo_fpixels("1i") / 96, 1.0)
-        self.canvas = tk.Canvas(root, width=self.px(WIDTH), height=self.px(HEIGHT),
-                                bg=BG, highlightthickness=0)
-        self.canvas.pack()
-        self.button(root, "Settings", self.settings).place(
-            x=self.px(WIDTH - PAD), y=self.px(16), anchor="ne")
-        self.canvas.bind("<Motion>", self.hover)
-        self.canvas.bind("<Leave>", self.hover)
-        self.mouse = None
-        self.data = self.error = self.dialog = None
-        self.history = collections.deque(maxlen=150)
-        threading.Thread(target=self.worker, daemon=True).start()
-        self.refresh()
-
-    # -- drawing helpers; positions are in 96-dpi pixels
+class Painter:
+    """Drawing helpers. Positions are in 96-dpi pixels."""
 
     def px(self, value):
         return round(value * self.scale)
@@ -436,6 +596,203 @@ class Window:
             highlightcolor=ACCENT, padx=self.px(12), pady=self.px(4),
             cursor="hand2")
 
+    def swatch(self, x, y, key):
+        self.canvas.create_rectangle(
+            self.px(x), self.px(y - 5), self.px(x + 10), self.px(y + 5),
+            fill=RATE_COLORS[key], width=0)
+
+
+class HistoryWindow(Painter):
+    WIDTH, HEIGHT = 600, 560
+
+    def __init__(self, parent):
+        self.tk, self.scale, self.meter = parent.tk, parent.scale, parent.meter
+        self.win = win = self.tk.Toplevel(parent.root, bg=BG)
+        win.title("Power history")
+        win.resizable(False, False)
+        self.canvas = self.tk.Canvas(
+            win, width=self.px(self.WIDTH), height=self.px(self.HEIGHT), bg=BG,
+            highlightthickness=0)
+        self.canvas.pack()
+        bar = self.tk.Frame(win, bg=BG)
+        bar.place(x=self.px(self.WIDTH - PAD), y=self.px(16), anchor="ne")
+        for text, command in (("<", lambda: self.move(-1)), (">", lambda: self.move(1)),
+                              ("Export for Excel", self.export)):
+            self.button(bar, text, command).pack(side="left", padx=(self.px(8), 0))
+        now = time.localtime()
+        self.month = (now.tm_year, now.tm_mon)
+        self.note = ""
+        self.mouse = None
+        self.canvas.bind("<Motion>", self.hover)
+        self.canvas.bind("<Leave>", self.hover)
+        win.bind("<Left>", lambda _event: self.move(-1))
+        win.bind("<Right>", lambda _event: self.move(1))
+        win.bind("<Escape>", lambda _event: win.destroy())
+        win.focus_set()
+        self.draw()
+
+    @staticmethod
+    def shift(month, by):
+        index = month[0] * 12 + month[1] - 1 + by
+        return index // 12, index % 12 + 1
+
+    def move(self, by):
+        now = time.localtime()
+        self.month = min(self.shift(self.month, by), (now.tm_year, now.tm_mon))
+        self.draw()
+
+    def hover(self, event):
+        inside = event.type == self.tk.EventType.Motion
+        self.mouse = (event.x / self.scale, event.y / self.scale) if inside else None
+        self.draw()
+
+    def export(self):
+        from tkinter import filedialog
+        path = filedialog.asksaveasfilename(
+            parent=self.win, defaultextension=".csv",
+            initialfile="power-history.csv", filetypes=[("Spreadsheet (CSV)", "*.csv")])
+        if path:
+            try:
+                write_csv(self.meter.history.snapshot(), path)
+                self.note = "Saved every recorded day to " + os.path.basename(path)
+            except OSError as err:
+                self.note = f"Could not export: {err.strerror}"
+            self.draw()
+
+    def draw(self):
+        self.canvas.delete("all")
+        history, money = self.meter.history, self.meter.cfg["currency"]
+        right = self.WIDTH - PAD
+        self.text(PAD, 20, f"{calendar.month_name[self.month[1]]} {self.month[0]}",
+                  18, bold=True)
+
+        days = history.snapshot("%04d-%02d" % self.month)
+        before = self.shift(self.month, -1)
+        previous = history.snapshot("%04d-%02d" % before)
+        half = (right - PAD - 12) / 2
+        for i, (title, data) in enumerate((
+                ("This month so far" if self.month == time.localtime()[:2]
+                 else "Month total", days),
+                (f"{calendar.month_name[before[1]]} {before[0]}", previous))):
+            x = PAD + i * (half + 12)
+            self.box(x, 62, x + half, 146, CARD)
+            self.text(x + 16, 72, title, 12, MUTED)
+            if data:
+                kwh, cost, seconds = add_up(
+                    v for rates in data.values() for v in rates.values())
+                self.text(x + 16, 90, f"{money}{cost:.2f}", 24, bold=True)
+                self.text(x + 16, 123, f"{kwh:.2f} kWh, {seconds / 3600:.0f} hours on,"
+                          f" {len(data)} day{'s' * (len(data) != 1)}",
+                          12, MUTED)
+            else:
+                self.text(x + 16, 96, "Nothing recorded", 15)
+
+        # split by rate
+        self.box(PAD, 158, right, 264, CARD)
+        columns = (right - 200, right - 110, right - 16)
+        self.text(PAD + 16, 168, "By rate", 13, bold=True)
+        for x, title in zip(columns, ("Hours", "kWh", "Cost")):
+            self.text(x, 169, title, 12, MUTED, anchor="ne")
+        for i, (key, name) in enumerate(RATES):
+            y = 202 + i * 22
+            kwh, cost, seconds = add_up(r[key] for r in days.values() if key in r)
+            self.swatch(PAD + 16, y, key)
+            self.text(PAD + 34, y, name, 13, anchor="w")
+            for x, value in zip(columns, (f"{seconds / 3600:.1f}", f"{kwh:.2f}",
+                                          f"{money}{cost:.2f}")):
+                self.text(x, y, value, 13, anchor="e")
+
+        self.box(PAD, 276, right, 518, CARD)
+        self.text(PAD + 16, 286, "Cost per day", 13, bold=True)
+        self.bars(days, PAD + 62, right - 16, 328, 486)
+        self.text(PAD, 529, self.note or history.problem or
+                  "Records only while Power Monitor is open or minimized.", 12, MUTED)
+
+    def bars(self, days, x0, x1, y0, y1):
+        money = self.meter.cfg["currency"]
+        if not days:
+            self.text((x0 + x1) / 2, (y0 + y1) / 2, "Nothing recorded this month", 13,
+                      MUTED, anchor="center")
+            return
+        totals = {day: add_up(rates.values()) for day, rates in days.items()}
+        peak = max(max(cost for _, cost, _ in totals.values()), 0.001)
+        step, places = next((m / 10 ** n, n) for n in range(3, -4, -1)
+                            for m in (1, 2, 5) if 2 * m / 10 ** n >= peak)
+        for i in range(3):
+            y = y1 - (y1 - y0) * i / 2
+            self.line(x0, y, x1, y)
+            self.text(x0 - 8, y, f"{money}{step * i:.{max(places, 2)}f}", 11, MUTED,
+                      anchor="e")
+        count = calendar.monthrange(*self.month)[1]
+        slot = (x1 - x0) / count
+        for n in range(1, count + 1):
+            middle = x0 + slot * (n - 0.5)
+            if n == 1 or n % 5 == 0:
+                self.text(middle, y1 + 8, str(n), 11, MUTED, anchor="n")
+            rates = days.get("%04d-%02d-%02d" % (*self.month, n), {})
+            bottom = y1
+            for key, _ in RATES:
+                height = (y1 - y0) * rates.get(key, (0, 0, 0))[1] / (step * 2)
+                if height <= 0:
+                    continue
+                gap = 1 if height > 4 else 0
+                self.canvas.create_rectangle(
+                    self.px(middle - slot * 0.36), self.px(bottom - height + gap),
+                    self.px(middle + slot * 0.36), self.px(bottom),
+                    fill=RATE_COLORS[key], width=0)
+                bottom -= height
+
+        if self.mouse and x0 <= self.mouse[0] < x1 and y0 - 20 <= self.mouse[1] <= y1 + 24:
+            n = int((self.mouse[0] - x0) / slot) + 1
+            total = totals.get("%04d-%02d-%02d" % (*self.month, n))
+            label = f"{calendar.month_abbr[self.month[1]]} {n}: " + (
+                f"{money}{total[1]:.3f}, {total[0]:.2f} kWh, {total[2] / 3600:.1f} hours"
+                if total else "nothing recorded")
+            left = min(max(x0 + slot * (n - 0.5) - 125, x0), x1 - 250)
+            self.box(left, y0 - 26, left + 250, y0 - 2, LINE, 6)
+            self.text(left + 125, y0 - 14, label, 12, anchor="center")
+
+
+class Window(Painter):
+    def __init__(self, meter, background=False):
+        import tkinter as tk
+        self.tk, self.meter = tk, meter
+        if SYSTEM == "Windows":  # draw sharply on high-resolution screens
+            try:
+                ctypes.windll.shcore.SetProcessDpiAwareness(1)
+            except (AttributeError, OSError):
+                pass
+        self.root = root = tk.Tk()
+        root.title("Power Monitor")
+        root.configure(bg=BG)
+        root.resizable(False, False)
+        self.scale = max(root.winfo_fpixels("1i") / 96, 1.0)
+        self.canvas = tk.Canvas(root, width=self.px(WIDTH), height=self.px(HEIGHT),
+                                bg=BG, highlightthickness=0)
+        self.canvas.pack()
+        bar = tk.Frame(root, bg=BG)
+        bar.place(x=self.px(WIDTH - PAD), y=self.px(16), anchor="ne")
+        self.button(bar, "History", self.show_history).pack(side="left")
+        self.button(bar, "Settings", self.settings).pack(
+            side="left", padx=(self.px(8), 0))
+        self.canvas.bind("<Motion>", self.hover)
+        self.canvas.bind("<Leave>", self.hover)
+        self.mouse = None
+        self.data = self.error = self.dialog = self.log = None
+        self.history = collections.deque(maxlen=150)
+        if SYSTEM == "Darwin":   # make Cmd+Q close normally, so history is saved
+            root.createcommand("tk::mac::Quit", root.destroy)
+        if background:
+            root.iconify()
+        threading.Thread(target=self.worker, daemon=True).start()
+        self.refresh()
+
+    def show_history(self):
+        if self.log and self.log.win.winfo_exists():
+            self.log.win.lift()
+        else:
+            self.log = HistoryWindow(self)
+
     # -- live data
 
     def worker(self):            # sensors can be slow, so keep them off the UI
@@ -455,6 +812,8 @@ class Window:
 
     def refresh(self):
         self.draw()
+        if self.log and self.log.win.winfo_exists():
+            self.log.draw()
         self.root.after(1000, self.refresh)
 
     def draw(self):
@@ -468,7 +827,8 @@ class Window:
         self.text(PAD - 3, 52, f"{data['watts']:.0f} W" if data else "-- W", 60,
                   bold=True)
         note = "Sensor error: " + self.error if self.error else (
-            data["source"] if data else "Reading sensors...")
+            self.meter.history.problem or data["source"] if data
+            else "Reading sensors...")
         self.text(PAD, 128, note[:62], 13, MUTED)
 
         # current rate
@@ -527,9 +887,7 @@ class Window:
             fill=TEXT)
         x = x0
         for key, name in RATES:
-            self.canvas.create_rectangle(
-                self.px(x), self.px(y + 60), self.px(x + 10), self.px(y + 70),
-                fill=RATE_COLORS[key], width=0)
+            self.swatch(x, y + 65, key)
             item = self.text(x + 16, y + 65, name, 12, MUTED, anchor="w")
             x = self.canvas.bbox(item)[2] / self.scale + 18
 
@@ -615,6 +973,15 @@ class Window:
                 row += 1
                 label(name, row, columnspan=2)
                 entry(key, name, row, 2)
+        row += 1
+        label("Start at login (opens minimized)", row, columnspan=2,
+              pady=(self.px(12), 0))
+        login = tk.BooleanVar(win, login_enabled())
+        tk.Checkbutton(win, variable=login, bg=BG, fg=TEXT, selectcolor=CARD,
+                       activebackground=BG, activeforeground=TEXT, bd=0,
+                       highlightthickness=1, highlightbackground=BG,
+                       highlightcolor=ACCENT).grid(
+            row=row, column=2, sticky="w", padx=(self.px(8), 0), pady=(self.px(12), 0))
         status = label("", row + 1, color=RATE_COLORS["high"], columnspan=3)
 
         def save(_event=None):
@@ -636,6 +1003,13 @@ class Window:
                 status.config(text=f"Could not save: {err}")
                 return
             cfg.update(new)
+            try:
+                if login.get() != login_enabled():
+                    set_login(login.get())
+            except OSError as err:
+                status.config(text=f"Start at login: {err.strerror or err}",
+                              wraplength=self.px(340), justify="left")
+                return
             win.destroy()
             self.draw()
 
@@ -651,23 +1025,61 @@ def main():
     parser.add_argument("--cli", action="store_true", help="run in the terminal")
     parser.add_argument("--once", action="store_true", help="one reading, then exit")
     parser.add_argument("--price", type=float, help="one flat price per kWh, for this run")
+    parser.add_argument("--background", action="store_true", help="start minimized")
     args = parser.parse_args()
 
     if args.price is not None and not valid("price", args.price):
         parser.error("--price must be zero or more")
 
+    window = not (args.cli or args.once)
+    claim = None if args.once else claim_recording()
+    if window and not claim:
+        if not args.background:
+            already_open()
+        return
+    history = History(os.path.join(DATA_DIR, "history.json")) if claim else None
+    if not claim and not args.once:
+        print("Power Monitor is already open, so this copy won't record history.")
+
     battery = has_battery()
-    meter = Meter(load_config(battery), battery)
+    meter = Meter(load_config(battery), battery, history)
     if args.price is not None:
         meter.cfg.update({key + "_price": args.price for key, _ in RATES})
-    if args.cli or args.once:
-        cli(meter, args.once)
-        return
     try:
-        Window(meter).root.mainloop()
-    except Exception as err:     # no display or no tkinter
-        print(f"Could not open a window ({err}). Using the terminal instead.")
-        cli(meter, False)
+        if window:
+            try:                 # keep the login copy up to date
+                if login_enabled():
+                    set_login(True)
+            except OSError:
+                pass
+            try:
+                app = Window(meter, args.background)
+            except Exception as err:     # no display or no tkinter
+                if args.background:
+                    return
+                print(f"Could not open a window ({err}). Using the terminal instead.")
+            else:
+                app.root.mainloop()
+                return
+        cli(meter, args.once)
+    finally:
+        if history:
+            history.save()
+
+
+def already_open():
+    message = ("Power Monitor is already open. Look for it in the taskbar or Dock.\n\n"
+               "To switch to a newer version, close that window first.")
+    print(message)
+    try:
+        import tkinter
+        from tkinter import messagebox
+        root = tkinter.Tk()
+        root.withdraw()
+        messagebox.showinfo("Power Monitor", message)
+        root.destroy()
+    except Exception:            # the printed message is enough
+        pass
 
 
 if __name__ == "__main__":

@@ -1,3 +1,9 @@
+import csv
+import os
+import plistlib
+import sys
+import tempfile
+import types
 import unittest
 from unittest import mock
 
@@ -61,6 +67,114 @@ class Tests(unittest.TestCase):
         self.assertFalse(pm.valid("hours", 25))
         self.assertFalse(pm.valid("low_start", 24))
         self.assertFalse(pm.valid("low_price", float("nan")))
+
+
+class HistoryTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.dir = folder.name
+        self.path = os.path.join(self.dir, "history.json")
+        for patch in (mock.patch.object(pm, "DATA_DIR", self.dir + "/data"),
+                      mock.patch.dict(os.environ, HOME=self.dir)):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def test_adds_up_across_restarts(self):
+        for _ in range(2):
+            history = pm.History(self.path)
+            history.add("low", 1, 0.23, 3600)
+            history.add("high", 2, 0.86, 1800)
+            history.save()
+        (day,) = pm.History(self.path).snapshot().values()
+        self.assertEqual(day, {"low": [2, 0.46, 7200], "high": [4, 1.72, 3600]})
+        self.assertEqual(pm.add_up(day.values()), [6, 2.18, 10800])
+
+    def test_months_are_separate(self):
+        history = pm.History(self.path)
+        for day in ("2026-12-31", "2027-01-01"):
+            with mock.patch.object(pm.time, "strftime", return_value=day):
+                history.add("mid", 1, 1, 1)
+        self.assertEqual(list(history.snapshot("2026-12")), ["2026-12-31"])
+        self.assertEqual(pm.add_up([]), [0, 0, 0])
+
+    def test_saves_every_minute(self):
+        history = pm.History(self.path)
+        history.add("low", 1, 1, 1)
+        self.assertFalse(os.path.exists(self.path))
+        history.saved_at -= 61
+        history.add("low", 1, 1, 1)
+        self.assertTrue(os.path.exists(self.path))
+
+    def test_damaged_file_is_kept(self):
+        for text in ("{oops", "[]", '{"2026-12-01": {"low": ["x", 1, 1]}}'):
+            with open(self.path, "w") as f:
+                f.write(text)
+            history = pm.History(self.path)
+            self.assertEqual(history.days, {})
+            (spare,) = [n for n in os.listdir(self.dir) if "damaged" in n]
+            with open(os.path.join(self.dir, spare)) as f:
+                self.assertEqual(f.read(), text)
+            os.remove(os.path.join(self.dir, spare))
+
+    def test_unreadable_file_is_not_overwritten(self):
+        os.mkdir(self.path)
+        history = pm.History(self.path)
+        history.save()
+        self.assertTrue(history.problem)
+        self.assertEqual(os.listdir(self.dir), ["history.json"])
+
+    def test_csv(self):
+        out = os.path.join(self.dir, "out.csv")
+        pm.write_csv({"2026-12-01": {"high": [1.5, 0.645, 5400]}}, out)
+        with open(out, encoding="utf-8-sig", newline="") as f:
+            (row,) = csv.DictReader(f)
+        self.assertEqual((row["Hours on"], row["Cost"], row["Peak kWh"],
+                          row["Off-peak cost"]), ("1.5", "0.645", "1.5", "0"))
+
+    def test_only_one_copy_records(self):
+        first = pm.claim_recording()
+        self.assertIsNone(pm.claim_recording())
+        first.close()
+        again = pm.claim_recording()
+        self.assertIsNotNone(again)
+        again.close()
+
+    def test_login_mac_and_linux(self):
+        for system in ("Darwin", "Linux"):
+            with mock.patch.object(pm, "SYSTEM", system):
+                self.assertFalse(pm.login_enabled())
+                pm.set_login(True)
+                self.assertTrue(pm.login_enabled())
+                if system == "Darwin":
+                    with open(pm.login_file(), "rb") as f:
+                        command = plistlib.load(f)["ProgramArguments"]
+                    self.assertEqual(command[2], "--background")
+                    self.assertTrue(os.path.exists(command[1]))
+                pm.set_login(False)
+                self.assertFalse(pm.login_enabled())
+
+    def test_login_windows(self):
+        values, key = {}, mock.MagicMock()
+
+        def query(_key, name):
+            if name not in values:
+                raise FileNotFoundError
+            return values[name]
+
+        fake = types.SimpleNamespace(
+            HKEY_CURRENT_USER=1, KEY_SET_VALUE=2, REG_SZ=1,
+            OpenKey=lambda *a: key, CreateKey=lambda *a: key, QueryValueEx=query,
+            SetValueEx=lambda k, name, r, t, value: values.update({name: value}),
+            DeleteValue=lambda k, name: values.pop(name))
+        with mock.patch.object(pm, "SYSTEM", "Windows"), \
+                mock.patch.dict(sys.modules, winreg=fake):
+            pm.set_login(True)
+            self.assertTrue(pm.login_enabled())
+            self.assertRegex(values["PowerMonitor"],
+                             r'^".+" ".+power_monitor\.py" --background$')
+            pm.set_login(False)
+            self.assertFalse(pm.login_enabled())
 
 
 if __name__ == "__main__":
