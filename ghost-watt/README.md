@@ -9,8 +9,9 @@ Shows how many watts your computer is using and what that costs.
 
 Download the double-click app for Windows or Mac from
 https://cyberghostconsulting.com/ghost-watt/, which also explains the warning you'll
-see the first time. Then open **Settings** and check the three rates and their start
-hours against your electric bill.
+see the first time. Ghost Watt then asks a few questions about your computer and your
+electricity price. To answer them again later, open **Settings** and click
+**Run setup again**.
 
 Or run it with Python 3.8 or newer (Linux: install `python3-tk` first):
 `python ghost_watt.py` (Mac/Linux: `python3 ghost_watt.py`).
@@ -28,8 +29,8 @@ examples for one winter time-of-use plan:
 | Peak | 4 PM - 9 PM | $0.43 |
 | Off-peak | 9 PM - 8 AM | $0.29 |
 
-Update them when your plan changes season. On a flat rate, enter the same price
-three times, or run with `--price 0.30`.
+Update them when your plan changes season. On a flat rate, choose
+**One price all day** in setup.
 
 ## History
 

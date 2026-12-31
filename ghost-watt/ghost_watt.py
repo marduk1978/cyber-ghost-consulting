@@ -17,6 +17,7 @@ import json
 import os
 import platform
 import plistlib
+import re
 import shutil
 import subprocess
 import sys
@@ -29,6 +30,7 @@ SYSTEM = platform.system()
 CONFIG_PATH = os.path.join(os.path.expanduser("~"), ".power_monitor.json")
 DATA_DIR = os.path.join(os.path.expanduser("~"), ".power_monitor")
 INTERVAL = 2.0
+VERSION = "1.1"
 
 # Each rate runs from its start hour (24-hour clock) until the next one starts.
 RATES = [("low", "Super off-peak"), ("mid", "Off-peak"), ("high", "Peak")]
@@ -40,6 +42,20 @@ DESKTOP = {"cpu_max": 65.0, "cpu_idle": 10.0, "gpu": 10.0, "base": 35.0,
            "screen": 25.0, "efficiency": 0.85}
 LAPTOP = {"cpu_max": 28.0, "cpu_idle": 3.0, "gpu": 0.0, "base": 8.0,
           "screen": 0.0, "efficiency": 0.88}
+MONITOR = 25.0                  # typical watts for one monitor
+
+# First-time setup: (key, description, typical watts)
+KINDS = [
+    ("laptop", "Laptop", LAPTOP),
+    ("mini", "Mini PC", {"cpu_max": 45.0, "cpu_idle": 5.0, "gpu": 0.0, "base": 8.0,
+                         "efficiency": 0.87}),
+    ("mac", "Mac mini or similar, with an Apple chip",
+     {"cpu_max": 35.0, "cpu_idle": 2.0, "gpu": 2.0, "base": 3.0, "efficiency": 1.0}),
+    ("desktop", "Desktop PC", DESKTOP),
+    ("big", "Gaming PC or workstation",
+     {"cpu_max": 120.0, "cpu_idle": 20.0, "gpu": 15.0, "base": 40.0,
+      "efficiency": 0.88}),
+]
 
 
 def run(cmd):
@@ -214,8 +230,19 @@ def estimate(cfg, load, cpu=None, gpu=None):
     return inside / cfg["efficiency"] + cfg["screen"]
 
 
+def is_flat(cfg):
+    """One price all day: the three rates are the same."""
+    return len({cfg[key + "_price"] for key, _ in RATES}) == 1
+
+
+def rate_name(cfg, key):
+    return "All-day" if is_flat(cfg) and key == "mid" else dict(RATES)[key]
+
+
 def periods(cfg):
     """[(start, end, key)] in order of start; the last one runs past midnight."""
+    if is_flat(cfg):
+        return [(0, 24, "mid")]
     order = sorted((cfg[key + "_start"], key) for key, _ in RATES)
     ends = [start for start, _ in order[1:]] + [order[0][0] + 24]
     return [(start, end, key) for (start, key), end in zip(order, ends)]
@@ -512,9 +539,45 @@ def valid(key, value):
         return 0.3 <= value <= 1
     if key == "hours":
         return value <= 24
+    if key == "monitors":
+        return value <= 10
     if key == "on_from" or key.endswith("_start"):
         return value < 24
     return True
+
+
+def processor_name():
+    if SYSTEM == "Windows":
+        import winreg
+        try:
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE,
+                                r"HARDWARE\DESCRIPTION\System\CentralProcessor\0") as key:
+                return winreg.QueryValueEx(key, "ProcessorNameString")[0]
+        except OSError:
+            return ""
+    found = re.search(r"model name\s*: (.*)", read("/proc/cpuinfo"))
+    return found[1] if found else ""
+
+
+def guess_kind(battery):
+    """Best guess at the kind of computer, as a key from KINDS."""
+    if battery:
+        return "laptop"
+    if SYSTEM == "Darwin":
+        return "mac" if platform.machine() == "arm64" else "desktop"
+    if shutil.which("nvidia-smi"):
+        return "big"
+    # A laptop processor without a battery is most likely a mini PC.
+    if re.search(r"\d{3,5}(U|H|HS|HX|HK|P|V)\b|\bN\d{2,3}\b", processor_name()):
+        return "mini"
+    return "desktop"
+
+
+def setup_config(cfg, kind, monitors, hours, prices):
+    """Settings from the answers in first-time setup."""
+    new = dict(cfg, **{key: watts for key, _, watts in KINDS}[kind])
+    new.update(screen=monitors * MONITOR, hours=hours, **prices)
+    return new
 
 
 def save_config(cfg):
@@ -529,7 +592,7 @@ def report(meter, data):
     c, money = costs(data["watts"], cfg, hour), cfg["currency"]
     key = rate_at(cfg, hour)[2]
     return (f"{data['watts']:6.1f} W  CPU {data['load']:4.0%}  "
-            f"{dict(RATES)[key]} {money}{cfg[key + '_price']:.2f}/kWh  "
+            f"{rate_name(cfg, key)} {money}{cfg[key + '_price']:.2f}/kWh  "
             f"{money}{c['hour']:.3f}/hr  {money}{c['month']:.2f}/month  "
             f"{money}{c['year']:.2f}/year  "
             f"session {meter.kwh:.4f} kWh = {money}{meter.cost:.4f}")
@@ -610,6 +673,18 @@ class Painter:
             relief="flat", bd=0, highlightthickness=1, highlightbackground=LINE,
             highlightcolor=ACCENT, padx=self.px(12), pady=self.px(4),
             cursor="hand2")
+
+    def label(self, parent, text, size=13, color=TEXT, bold=False, **options):
+        return self.tk.Label(parent, text=text, bg=BG, fg=color, justify="left",
+                             font=self.font(size, bold), **options)
+
+    def entry(self, parent, value, width=8):
+        box = self.tk.Entry(
+            parent, width=width, bg=CARD, fg=TEXT, insertbackground=TEXT,
+            relief="flat", highlightthickness=1, font=self.font(13),
+            highlightbackground=LINE, highlightcolor=ACCENT)
+        box.insert(0, value if isinstance(value, str) else f"{value:g}")
+        return box
 
     def swatch(self, x, y, key):
         self.canvas.create_rectangle(
@@ -708,7 +783,10 @@ class HistoryWindow(Painter):
         self.text(PAD + 16, 168, "By rate", 13, bold=True)
         for x, title in zip(columns, ("Hours", "kWh", "Cost")):
             self.text(x, 169, title, 12, MUTED, anchor="ne")
-        for i, (key, name) in enumerate(RATES):
+        used = {key for rates in days.values() for key in rates}
+        flat = is_flat(self.meter.cfg) and used <= {"mid"}
+        for i, (key, name) in enumerate(RATES[1:2] if flat else RATES):
+            name = "All day" if flat else name
             y = 202 + i * 22
             kwh, cost, seconds = add_up(r[key] for r in days.values() if key in r)
             self.swatch(PAD + 16, y, key)
@@ -768,8 +846,163 @@ class HistoryWindow(Painter):
             self.text(left + 125, y0 - 14, label, 12, anchor="center")
 
 
+class SetupWindow(Painter):
+    """A few plain questions in place of the full settings."""
+
+    def __init__(self, parent, done=None):
+        self.tk, self.scale, self.parent = parent.tk, parent.scale, parent
+        self.done, self.cfg = done, parent.meter.cfg
+        tk, cfg = self.tk, self.cfg
+        self.win = win = tk.Toplevel(parent.root, bg=BG, padx=self.px(24),
+                                     pady=self.px(18))
+        win.title("Set up Ghost Watt")
+        win.resizable(False, False)
+        self.row = 0
+        self.add(self.label(win, "Set up Ghost Watt", 22, bold=True))
+        self.add(self.label(
+            win, "Your answers give the app a sensible starting point. You can change "
+            "everything later in Settings.", 13, MUTED, wraplength=self.px(400)))
+
+        self.heading("What kind of computer is this?")
+        guess = guess_kind(parent.meter.battery)
+        self.kind = tk.StringVar(win, guess)
+        for key, name, _ in KINDS:
+            self.choice(self.kind, key, name + ("  (our guess)" if key == guess else ""))
+
+        self.heading("How do you use it?")
+        self.monitors = self.question(
+            "Separate monitors", str(round(cfg["screen"] / MONITOR)) if not done
+            else "0" if guess == "laptop" else "1")
+        self.hours = self.question("Hours it's on each day", cfg["hours"])
+
+        self.heading("What do you pay for electricity?")
+        self.plan = tk.StringVar(win, "times" if not done and not is_flat(cfg) else "flat")
+        self.choice(self.plan, "flat", "One price all day")
+        self.flat = self.question(
+            "Price per kWh, from your bill", 0.17 if done else cfg["mid_price"])
+        self.flat_note = self.add(self.label(
+            win, "Not sure? Keep 0.17, a rough US average." if done else
+            "If you pay the same price all day, enter it here.", 12, MUTED),
+            pady=(0, self.px(6)))
+        self.choice(self.plan, "times", "The price changes with the time of day")
+        self.times = tk.Frame(win, bg=BG)
+        self.add(self.times)
+        self.rates = {}
+        for column, text in ((1, "Price per kWh"), (2, "Starts (0-23)")):
+            self.label(self.times, text, 11, MUTED).grid(
+                row=0, column=column, sticky="w", padx=(self.px(12), 0))
+        for r, (key, name) in enumerate(RATES, start=1):
+            self.label(self.times, name).grid(row=r, column=0, sticky="w")
+            for column, part in ((1, "_price"), (2, "_start")):
+                self.rates[key + part] = box = self.entry(self.times, cfg[key + part])
+                box.grid(row=r, column=column, padx=(self.px(12), 0), pady=self.px(3),
+                         ipady=self.px(3))
+        self.label(self.times, ("These are examples. Enter the ones from your bill.\n"
+                                if done else "")
+                   + "24-hour clock: 8 = 8 AM, 16 = 4 PM, 21 = 9 PM", 12, MUTED).grid(row=4, column=0, columnspan=3, sticky="w")
+        self.plan.trace_add("write", self.show_plan)
+        self.show_plan()
+
+        self.status = self.add(self.label(win, "", color=RATE_COLORS["high"]))
+        buttons = tk.Frame(win, bg=BG)
+        self.add(buttons)
+        self.button(buttons, "Start using Ghost Watt" if done else "Save", self.finish,
+                    accent=True).pack(side="left")
+        self.button(buttons, "Skip for now" if done else "Cancel", self.skip).pack(
+            side="left", padx=(self.px(10), 0))
+        win.protocol("WM_DELETE_WINDOW", self.close)
+        win.bind("<Return>", self.finish)
+        win.lift()
+        win.focus_force()
+
+    def add(self, widget, **options):
+        widget.grid(row=self.row, column=0, columnspan=2, sticky="w", **options)
+        self.row += 1
+        return widget
+
+    def heading(self, text):
+        self.add(self.label(self.win, text, 15, bold=True),
+                 pady=(self.px(14), self.px(4)))
+
+    def choice(self, variable, value, text):
+        line = self.tk.Frame(self.win, bg=BG)
+        self.tk.Radiobutton(
+            line, variable=variable, value=value, bg=BG, fg=TEXT, selectcolor=CARD,
+            activebackground=BG, activeforeground=TEXT, bd=0, highlightthickness=1,
+            highlightbackground=BG, highlightcolor=ACCENT).pack(side="left")
+        words = self.label(line, text)
+        words.pack(side="left", padx=(self.px(4), 0))
+        words.bind("<Button-1>", lambda _event: variable.set(value))
+        self.add(line)
+
+    def question(self, text, value):
+        words = self.label(self.win, text)
+        words.grid(row=self.row, column=0, sticky="w")
+        box = self.entry(self.win, value)
+        box.grid(row=self.row, column=1, sticky="e", pady=self.px(3), ipady=self.px(3))
+        self.row += 1
+        box.words = words
+        return box
+
+    def show_plan(self, *_args):
+        flat = self.plan.get() == "flat"
+        for widget in (self.flat, self.flat.words, self.flat_note):
+            widget.grid() if flat else widget.grid_remove()
+        self.times.grid_remove() if flat else self.times.grid()
+
+    def answers(self):
+        """The new settings. Raises ValueError with what to fix."""
+        def value(box, key, name):
+            found = number(box.get().strip().lstrip("$"))
+            if found is None or not valid(key, found):
+                box.focus_set()
+                raise ValueError("Check: " + name)
+            return found
+
+        monitors = value(self.monitors, "monitors", "separate monitors")
+        hours = value(self.hours, "hours", "hours it's on each day")
+        if self.plan.get() == "flat":
+            price = value(self.flat, "price", "price per kWh")
+            prices = {key + "_price": price for key, _ in RATES}
+        else:
+            prices = {key + part: value(self.rates[key + part], key + part,
+                                        name + (" price" if part == "_price" else " start"))
+                      for key, name in RATES for part in ("_price", "_start")}
+            if len({prices[key + "_start"] for key, _ in RATES}) < len(RATES):
+                raise ValueError("Each rate needs a different start hour")
+        return setup_config(self.cfg, self.kind.get(), monitors, hours, prices)
+
+    def finish(self, _event=None):
+        try:
+            new = self.answers()
+            save_config(new)
+        except ValueError as err:
+            self.status.config(text=str(err))
+            return
+        except OSError as err:
+            self.status.config(text=f"Could not save: {err.strerror}")
+            return
+        self.cfg.update(new)
+        self.close()
+
+    def skip(self):
+        if self.done:            # keep the standard values and don't ask again
+            try:
+                save_config(self.cfg)
+            except OSError:
+                pass
+        self.close()
+
+    def close(self):
+        self.win.destroy()
+        if self.done:
+            self.done()
+        else:
+            self.parent.draw()
+
+
 class Window(Painter):
-    def __init__(self, meter, background=False):
+    def __init__(self, meter, background=False, setup=False):
         import tkinter as tk
         self.tk, self.meter = tk, meter
         if SYSTEM == "Windows":  # draw sharply on high-resolution screens
@@ -799,8 +1032,17 @@ class Window(Painter):
         self.history = collections.deque(maxlen=150)
         if SYSTEM == "Darwin":   # make Cmd+Q close normally, so history is saved
             root.createcommand("tk::mac::Quit", root.destroy)
+        if setup:                # nothing is recorded until setup is done
+            root.withdraw()
+            SetupWindow(self, self.start)
+            return
         if background:
             root.iconify()
+        self.start()
+
+    def start(self):
+        if self.root.state() == "withdrawn":
+            self.root.deiconify()
         threading.Thread(target=self.worker, daemon=True).start()
         self.refresh()
 
@@ -850,9 +1092,9 @@ class Window(Painter):
 
         # current rate
         self.box(PAD, 156, right, 292, CARD)
-        self.text(PAD + 16, 168, f"{dict(RATES)[key]} rate now", 15, bold=True)
+        self.text(PAD + 16, 168, f"{rate_name(cfg, key)} rate now", 15, bold=True)
         self.text(right - 16, 169, f"{money}{cfg[key + '_price']:.2f} per kWh"
-                  f" until {clock(end)}", 13, MUTED, anchor="ne")
+                  + ("" if is_flat(cfg) else f" until {clock(end)}"), 13, MUTED, anchor="ne")
         self.rate_bar(cfg, hour, PAD + 16, right - 16, 204)
 
         # costs
@@ -904,6 +1146,8 @@ class Window(Painter):
             fill=TEXT)
         x = x0
         for key, name in RATES:
+            if is_flat(cfg):
+                break
             self.swatch(x, y + 65, key)
             item = self.text(x + 16, y + 65, name, 12, MUTED, anchor="w")
             x = self.canvas.bbox(item)[2] / self.scale + 18
@@ -951,22 +1195,18 @@ class Window(Painter):
             return
         self.dialog = win = tk.Toplevel(self.root, bg=BG, padx=self.px(20),
                                         pady=self.px(16))
-        win.title("Settings")
+        win.title(f"Settings - Ghost Watt {VERSION}")
         win.resizable(False, False)
         win.transient(self.root)
         entries, names, row = {}, {}, 0
 
         def label(text, r, column=0, color=TEXT, size=13, bold=False, **grid):
-            widget = tk.Label(win, text=text, bg=BG, fg=color, font=self.font(size, bold))
+            widget = self.label(win, text, size, color, bold)
             widget.grid(row=r, column=column, sticky="w", **grid)
             return widget
 
         def entry(key, name, r, column):
-            box = tk.Entry(win, width=8, bg=CARD, fg=TEXT, insertbackground=TEXT,
-                           relief="flat", highlightthickness=1, font=self.font(13),
-                           highlightbackground=LINE, highlightcolor=ACCENT)
-            value = cfg[key]
-            box.insert(0, value if key == "currency" else f"{value:g}")
+            box = self.entry(win, cfg[key])
             box.grid(row=r, column=column, padx=(self.px(12), 0), pady=self.px(3),
                      ipady=self.px(3))
             entries[key], names[key] = box, name
@@ -1032,6 +1272,12 @@ class Window(Painter):
 
         self.button(win, "Save", save, accent=True).grid(
             row=row + 2, column=0, columnspan=3, sticky="ew", pady=(self.px(8), 0))
+        def setup_again():
+            win.destroy()
+            SetupWindow(self)
+
+        self.button(win, "Run setup again", setup_again).grid(
+            row=row + 3, column=0, columnspan=3, sticky="ew", pady=(self.px(8), 0))
         win.bind("<Return>", save)
         win.bind("<Escape>", lambda _event: win.destroy())
         win.focus_set()
@@ -1070,7 +1316,9 @@ def main():
             except OSError:
                 pass
             try:
-                app = Window(meter, args.background)
+                first_time = not (args.background or args.price is not None
+                                  or os.path.exists(CONFIG_PATH))
+                app = Window(meter, args.background, first_time)
             except Exception as err:     # no display or no tkinter
                 if args.background:
                     return

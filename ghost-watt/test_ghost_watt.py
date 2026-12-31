@@ -62,6 +62,40 @@ class Tests(unittest.TestCase):
         self.assertAlmostEqual(pm.parse_ioreg(text), 12.0)
         self.assertIsNone(pm.parse_ioreg(text.replace("= No", "= Yes")))
 
+    def test_flat_price(self):
+        cfg = dict(self.cfg, low_price=0.2, mid_price=0.2, high_price=0.2, hours=10)
+        self.assertEqual(pm.rate_at(cfg, 23.9), (0, 24, "mid"))
+        self.assertEqual(pm.rate_name(cfg, "mid"), "All-day")
+        self.assertAlmostEqual(pm.costs(1000, cfg, 3)["day"], 2)
+        self.assertEqual(pm.rate_name(self.cfg, "mid"), "Off-peak")
+
+    def test_guess_kind(self):
+        self.assertEqual(pm.guess_kind(True), "laptop")
+        names = {"AMD Ryzen 7 6800H with Radeon Graphics": "mini",
+                 "Intel(R) N100": "mini", "13th Gen Intel(R) Core(TM) i7-1360P": "mini",
+                 "Intel(R) Core(TM) Ultra 7 155H": "mini",
+                 "AMD Ryzen 5 5600X 6-Core Processor": "desktop",
+                 "Intel(R) Core(TM) i5-12400F": "desktop", "": "desktop"}
+        with mock.patch.object(pm, "SYSTEM", "Windows"), \
+                mock.patch.object(pm.shutil, "which", return_value=None):
+            for name, kind in names.items():
+                with mock.patch.object(pm, "processor_name", return_value=name):
+                    self.assertEqual(pm.guess_kind(False), kind, name)
+        with mock.patch.object(pm, "SYSTEM", "Windows"), \
+                mock.patch.object(pm.shutil, "which", return_value="nvidia-smi"):
+            self.assertEqual(pm.guess_kind(False), "big")
+        with mock.patch.object(pm, "SYSTEM", "Darwin"), \
+                mock.patch.object(pm.platform, "machine", return_value="arm64"):
+            self.assertEqual(pm.guess_kind(False), "mac")
+
+    def test_setup_makes_valid_settings(self):
+        for kind, _, _ in pm.KINDS:
+            new = pm.setup_config(self.cfg, kind, 2, 24, {"low_price": 0.1})
+            self.assertEqual(set(new), set(self.cfg))
+            self.assertTrue(all(pm.valid(key, value) for key, value in new.items()))
+            self.assertEqual((new["screen"], new["hours"], new["low_price"]),
+                             (50, 24, 0.1))
+
     def test_bad_settings_rejected(self):
         self.assertFalse(pm.valid("efficiency", 0))
         self.assertFalse(pm.valid("hours", 25))
