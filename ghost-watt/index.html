@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Ghost Watt: See What Your Computer Costs to Run | Cyber Ghost Consulting</title>
+  <meta name="description" content="Ghost Watt is a free app for Windows, Mac and Linux that estimates your computer's power use and electricity cost, with time-of-use rates and daily history." />
+  <link rel="canonical" href="https://cyberghostconsulting.com/ghost-watt/" />
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://cyberghostconsulting.com/ghost-watt/" />
+  <meta property="og:title" content="Ghost Watt: see what your computer costs to run" />
+  <meta property="og:description" content="A free app that estimates your computer's power use and electricity cost, with time-of-use rates and daily history." />
+  <meta property="og:image" content="https://cyberghostconsulting.com/ghost-watt/history.png" />
+  <meta property="og:image:alt" content="Ghost Watt history window showing cost per day" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="theme-color" content="#070707" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cpath fill='%23ff7a00' d='M29.5 2.5 L4 11 V36 C4 48.5 15.5 56.5 29.5 61.5 V51 C20 47 13.5 41.8 13.5 34.5 V17.8 L29.5 12.5 Z M34.5 2.5 L60 11 V21 H50.8 V17.7 L43.7 15.3 V45.8 C47.8 43 50.2 40 50.7 36.8 H46.8 V28.6 H60 V36 C60 48.5 48.5 56.5 34.5 61.5 Z'/%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" />
+  <style>
+    :root { --bg: #070707; --panel: #111111; --orange: #ff7a00; --orange-light: #ff9d3d; --text: #f5f5f5; --muted: #c4c4c4; --line: rgba(255, 122, 0, 0.25); --rule: rgba(255, 255, 255, 0.1); --mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace; }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html { scroll-padding-top: 96px; }
+    body { font-family: "IBM Plex Sans", "Segoe UI", Roboto, Helvetica, Arial, sans-serif; background: var(--bg); color: var(--text); line-height: 1.65; -webkit-font-smoothing: antialiased; }
+    a { color: var(--orange-light); text-underline-offset: 3px; }
+    img { display: block; max-width: 100%; height: auto; border: 1px solid var(--rule); border-radius: 12px; }
+    :focus-visible { outline: 2px solid var(--orange-light); outline-offset: 3px; border-radius: 6px; }
+    .container { width: min(1120px, 92%); margin: 0 auto; }
+    header { position: sticky; top: 0; z-index: 10; background: rgba(7, 7, 7, 0.94); border-bottom: 1px solid rgba(255, 255, 255, 0.08); }
+    .nav { min-height: 78px; display: flex; justify-content: space-between; align-items: center; gap: 24px; }
+    .brand { display: flex; align-items: center; gap: 12px; font-weight: 800; letter-spacing: 0.5px; color: var(--text); text-decoration: none; }
+    .logo-mark { width: 44px; height: 44px; color: var(--orange); flex: 0 0 auto; }
+    .logo-mark svg { display: block; width: 100%; height: 100%; }
+    .btn { display: inline-block; padding: 13px 20px; border-radius: 999px; background: var(--orange); border: 1px solid var(--orange); color: #111; font-weight: 800; text-decoration: none; white-space: nowrap; }
+    .btn:hover { background: var(--orange-light); }
+    .btn.secondary { background: transparent; color: var(--text); border-color: var(--line); }
+    .btn.secondary:hover { border-color: var(--orange); }
+    section { padding: 64px 0; border-top: 1px solid var(--rule); }
+    .hero { border-top: 0; display: grid; grid-template-columns: 1.2fr 0.8fr; gap: 56px; align-items: center; }
+    .hero img { width: 400px; justify-self: end; }
+    h1 { font-size: clamp(2.4rem, 5vw, 4rem); line-height: 1.05; letter-spacing: -0.03em; text-wrap: balance; margin-bottom: 20px; }
+    h2 { font-size: clamp(1.7rem, 3vw, 2.3rem); line-height: 1.15; letter-spacing: -0.02em; margin-bottom: 14px; }
+    h3 { font-size: 1.15rem; margin-bottom: 8px; }
+    p, li, td { color: var(--muted); }
+    p { max-width: 66ch; margin-bottom: 14px; }
+    strong { color: var(--text); }
+    .lead { font-size: 1.15rem; margin-bottom: 26px; }
+    .actions { display: flex; flex-wrap: wrap; gap: 14px; margin-bottom: 18px; }
+    .small { font-size: 0.94rem; }
+    .two { display: grid; grid-template-columns: 0.85fr 1.15fr; gap: 48px; align-items: center; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 40px; margin-top: 26px; }
+    .grid > *, .two > *, .hero > * { min-width: 0; }
+    ul, ol { margin: 0 0 14px 22px; }
+    li { margin-bottom: 9px; }
+    code { font-family: var(--mono); font-size: 0.9em; color: var(--text); background: var(--panel); padding: 2px 6px; border-radius: 5px; }
+    pre { margin: 8px 0 12px; padding: 13px 15px; background: var(--panel); border: 1px solid var(--rule); border-radius: 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
+    pre code { background: none; padding: 0; }
+    .scroll { overflow-x: auto; margin: 22px 0 16px; }
+    table { width: 100%; min-width: 640px; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+    th, td { padding: 11px 14px 11px 0; text-align: right; border-bottom: 1px solid var(--rule); vertical-align: bottom; }
+    th { font-weight: 600; font-size: 0.94rem; line-height: 1.35; }
+    th:first-child { text-align: left; }
+    footer { border-top: 1px solid rgba(255, 255, 255, 0.08); padding: 28px 0; color: var(--muted); font-size: 0.92rem; }
+    .footer-row { display: flex; flex-wrap: wrap; gap: 10px 22px; justify-content: space-between; }
+    .footer-links { display: flex; gap: 22px; }
+    @media (max-width: 900px) {
+      .hero, .two, .grid { grid-template-columns: 1fr; gap: 36px; }
+      .hero img { justify-self: start; }
+      section { padding: 48px 0; }
+      .brand { font-size: 0.95rem; letter-spacing: 0; }
+      .logo-mark { width: 38px; height: 38px; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="container nav">
+      <a href="/" class="brand" aria-label="Cyber Ghost Consulting Home">
+        <span class="logo-mark" aria-hidden="true">
+          <svg viewBox="0 0 64 64" fill="currentColor"><path d="M29.5 2.5 L4 11 V36 C4 48.5 15.5 56.5 29.5 61.5 V51 C20 47 13.5 41.8 13.5 34.5 V17.8 L29.5 12.5 Z M34.5 2.5 L60 11 V21 H50.8 V17.7 L43.7 15.3 V45.8 C47.8 43 50.2 40 50.7 36.8 H46.8 V28.6 H60 V36 C60 48.5 48.5 56.5 34.5 61.5 Z" /></svg>
+        </span>
+        <span>Cyber Ghost Consulting</span>
+      </a>
+      <a class="btn" href="tel:16615184470">Call Now</a>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="hero">
+      <div>
+        <h1>See what your computer costs to run.</h1>
+        <p class="lead">Ghost Watt is a free app that shows how much power your computer is using, what that costs right now, and what it adds up to each month.</p>
+        <div class="actions">
+          <a class="btn" href="/ghost-watt/ghost_watt.py" download="ghost_watt.py">Download Ghost Watt</a>
+          <a class="btn secondary" href="#install">How to install</a>
+        </div>
+        <p class="small">For Windows, Mac and Linux. Needs Python 3.8 or newer, which is also free.</p>
+      </div>
+      <img src="/ghost-watt/screenshot.png" width="920" height="1280" alt="Ghost Watt main window: current watts, the electricity rate in effect, cost per hour, day, month and year, and a chart of recent power use. Sample data." />
+    </section>
+
+    <section class="two">
+      <div>
+        <h2>A record of every day</h2>
+        <p>Ghost Watt saves each day's estimated energy, cost and running time, so you can see how it adds up over a month.</p>
+        <ul>
+          <li><strong>Time-of-use rates.</strong> Enter three prices and their start times, and the app switches between them by the clock.</li>
+          <li><strong>Daily history.</strong> Compare months, and see how much of your cost comes from peak hours.</li>
+          <li><strong>Spreadsheet export.</strong> Open every recorded day in Excel or Numbers.</li>
+          <li><strong>Start at login.</strong> Optional, so no day is missed.</li>
+        </ul>
+        <p class="small">It records while it is open or minimized.</p>
+      </div>
+      <img src="/ghost-watt/history.png" width="1200" height="1120" loading="lazy" alt="Ghost Watt history window: totals for this month and last month, the split between three electricity rates, and a bar for each day's cost. Sample data." />
+    </section>
+
+    <section id="install">
+      <h2>Install it</h2>
+      <p>First install Python from <a href="https://www.python.org/downloads/">python.org</a>. Then download <a href="/ghost-watt/ghost_watt.py" download="ghost_watt.py">ghost_watt.py</a> to your Downloads folder and follow the steps for your computer.</p>
+      <div class="grid">
+        <div>
+          <h3>Windows</h3>
+          <p>Open the Start menu, type <code>cmd</code> and press Enter. Paste this and press Enter:</p>
+          <pre><code>python "%USERPROFILE%\Downloads\ghost_watt.py"</code></pre>
+          <p class="small">Start at login doesn't work with the Microsoft Store version of Python, so use the one from python.org.</p>
+        </div>
+        <div>
+          <h3>Mac</h3>
+          <p>Open Terminal, paste this and press Return:</p>
+          <pre><code>/Library/Frameworks/Python.framework/Versions/Current/bin/python3 ~/Downloads/ghost_watt.py</code></pre>
+          <p class="small">The long path matters. The Python that comes from Apple can show a blank window.</p>
+        </div>
+        <div>
+          <h3>Linux</h3>
+          <p>Install your distribution's Tk package (<code>python3-tk</code> on Ubuntu and Debian), then run:</p>
+          <pre><code>python3 ~/Downloads/ghost_watt.py</code></pre>
+        </div>
+        <div>
+          <h3>Updating</h3>
+          <p>Close the app, download the new file over the old one, and run it once. Your settings and history are kept, including those from Power Monitor, the app's first name.</p>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <h2>Set it up for your computer</h2>
+      <p>The app starts with example prices and typical desktop or laptop values. Open <strong>Settings</strong> and enter the prices from your electric bill. If you pay one flat rate, enter it three times.</p>
+      <p>Then use the closest match below. These are our estimates in watts, without a monitor. Add about 25 for each monitor.</p>
+      <div class="scroll" tabindex="0" role="region" aria-label="Starting values by type of computer">
+        <table>
+          <thead>
+            <tr><th scope="col">Computer</th><th scope="col">Processor<br />at full load</th><th scope="col">Processor<br />when idle</th><th scope="col">Graphics</th><th scope="col">Motherboard,<br />memory, fans</th><th scope="col">Power supply<br />efficiency</th></tr>
+          </thead>
+          <tbody>
+            <tr><th scope="row">Mini PC with a laptop processor</th><td>45</td><td>5</td><td>0</td><td>8</td><td>0.87</td></tr>
+            <tr><th scope="row">Mac mini, M1</th><td>34</td><td>2</td><td>0</td><td>5</td><td>1</td></tr>
+            <tr><th scope="row">Mac mini, M6</th><td>36</td><td>2</td><td>2</td><td>2</td><td>1</td></tr>
+            <tr><th scope="row">Typical desktop, built-in graphics</th><td>65</td><td>10</td><td>10</td><td>35</td><td>0.85</td></tr>
+            <tr><th scope="row">Older workstation, NVIDIA card</th><td>120</td><td>20</td><td>15</td><td>40</td><td>0.88</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="grid" style="margin-top: 0">
+      <div>
+        <h2>How accurate is it?</h2>
+        <p>Most desktop computers can't measure their own power use, so on those the figure is an estimate. It can be well off until you adjust the settings.</p>
+        <ul>
+          <li><strong>Laptop on battery:</strong> the whole computer is measured, if the battery reports it.</li>
+          <li><strong>NVIDIA graphics card:</strong> the card is measured and the rest is estimated.</li>
+          <li><strong>Everything else:</strong> estimated from how hard the processor is working.</li>
+        </ul>
+        <p>For an exact figure, use a plug-in power meter.</p>
+      </div>
+      <div>
+        <h2>Is it private?</h2>
+        <p>Yes. The app never connects to the internet. There is no account and no tracking, and your settings and history stay in your home folder on that computer.</p>
+        <p>You don't have to take our word for it: the whole app is one file, and <a href="https://github.com/marduk1978/cyber-ghost-consulting/tree/main/ghost-watt">the code is on GitHub</a>.</p>
+      </div>
+    </section>
+
+    <section>
+      <h2>Need a hand with your business network?</h2>
+      <p>Ghost Watt is made by Cyber Ghost Consulting. We help small businesses with firewalls, Wi-Fi, backups and cyber insurance readiness.</p>
+      <div class="actions" style="margin: 22px 0 0">
+        <a class="btn" href="https://api.leadconnectorhq.com/widget/bookings/cyber-ghost-intro">Book a 20-Minute Call</a>
+        <a class="btn secondary" href="https://check.cyberghostconsulting.com/">Check Your Domain Free</a>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="container footer-row">
+      <span>© 2026 Cyber Ghost Consulting. All rights reserved.</span>
+      <nav class="footer-links" aria-label="Legal"><a href="/privacy">Privacy Policy</a><a href="/terms">Terms of Service</a></nav>
+    </div>
+  </footer>
+</body>
+</html>

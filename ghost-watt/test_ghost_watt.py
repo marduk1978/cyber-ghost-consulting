@@ -7,7 +7,7 @@ import types
 import unittest
 from unittest import mock
 
-import power_monitor as pm
+import ghost_watt as pm
 
 
 class Tests(unittest.TestCase):

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Power Monitor: how much power this computer is using and what it costs.
+"""Ghost Watt: how much power this computer is using and what it costs.
 
-Run:  python power_monitor.py          (window)
-      python power_monitor.py --cli    (terminal)
+Run:  python ghost_watt.py          (window)
+      python ghost_watt.py --cli    (terminal)
 
 Uses real sensors where the computer has them and estimates the rest.
 Needs only Python 3.8+.
@@ -24,6 +24,8 @@ import threading
 import time
 
 SYSTEM = platform.system()
+# Saved files and login entries keep the app's first name, Power Monitor, so that
+# updating keeps everyone's settings and history and never starts it twice.
 CONFIG_PATH = os.path.join(os.path.expanduser("~"), ".power_monitor.json")
 DATA_DIR = os.path.join(os.path.expanduser("~"), ".power_monitor")
 INTERVAL = 2.0
@@ -429,7 +431,7 @@ def set_login(on):
                                                 "--background"]}, f)
     else:
         with open(login_file(), "w") as f:
-            f.write("[Desktop Entry]\nType=Application\nName=Power Monitor\n"
+            f.write("[Desktop Entry]\nType=Application\nName=Ghost Watt\n"
                     f'Exec="{sys.executable}" "{script}" --background\n')
 
 
@@ -706,7 +708,7 @@ class HistoryWindow(Painter):
         self.text(PAD + 16, 286, "Cost per day", 13, bold=True)
         self.bars(days, PAD + 62, right - 16, 328, 486)
         self.text(PAD, 529, self.note or history.problem or
-                  "Records only while Power Monitor is open or minimized.", 12, MUTED)
+                  "Records only while Ghost Watt is open or minimized.", 12, MUTED)
 
     def bars(self, days, x0, x1, y0, y1):
         money = self.meter.cfg["currency"]
@@ -763,7 +765,7 @@ class Window(Painter):
             except (AttributeError, OSError):
                 pass
         self.root = root = tk.Tk()
-        root.title("Power Monitor")
+        root.title("Ghost Watt")
         root.configure(bg=BG)
         root.resizable(False, False)
         self.scale = max(root.winfo_fpixels("1i") / 96, 1.0)
@@ -821,7 +823,7 @@ class Window(Painter):
         cfg, hour, data = self.meter.cfg, hour_now(), self.data
         money = cfg["currency"]
         right = WIDTH - PAD
-        self.text(PAD, 20, "Power Monitor", 16, bold=True)
+        self.text(PAD, 20, "Ghost Watt", 16, bold=True)
 
         _, end, key = rate_at(cfg, hour)
         self.text(PAD - 3, 52, f"{data['watts']:.0f} W" if data else "-- W", 60,
@@ -1039,7 +1041,7 @@ def main():
         return
     history = History(os.path.join(DATA_DIR, "history.json")) if claim else None
     if not claim and not args.once:
-        print("Power Monitor is already open, so this copy won't record history.")
+        print("Ghost Watt is already open, so this copy won't record history.")
 
     battery = has_battery()
     meter = Meter(load_config(battery), battery, history)
@@ -1068,7 +1070,7 @@ def main():
 
 
 def already_open():
-    message = ("Power Monitor is already open. Look for it in the taskbar or Dock.\n\n"
+    message = ("Ghost Watt is already open. Look for it in the taskbar or Dock.\n\n"
                "To switch to a newer version, close that window first.")
     print(message)
     try:
@@ -1076,7 +1078,7 @@ def already_open():
         from tkinter import messagebox
         root = tkinter.Tk()
         root.withdraw()
-        messagebox.showinfo("Power Monitor", message)
+        messagebox.showinfo("Ghost Watt", message)
         root.destroy()
     except Exception:            # the printed message is enough
         pass
