@@ -62,8 +62,9 @@ plug-in wall power meter.
 "Power output" here means the power the computer draws, not the rating printed
 on its power supply.
 
-## Making a release
+## Updating the downloads
 
-Every change is built and run on Windows and Mac by `.github/workflows/ghost-watt.yml`.
-Pushing a tag such as `ghost-watt-v1.0` also publishes the apps as a GitHub release,
-which the website's download buttons point to.
+Every change to the app is built and run on Windows and Mac by
+`.github/workflows/ghost-watt.yml`. The finished apps are attached to each run on the
+repository's Actions page. To offer a new version on the website, replace the files in
+`download/` with them and update `SHA256SUMS.txt` there.
