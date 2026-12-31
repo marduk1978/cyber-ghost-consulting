@@ -1110,7 +1110,8 @@ class Window(Painter):
             self.text(x + 11, 335, f"{money}{c[name]:.{places}f}" if c else "--",
                       18, bold=True)
         self.text(PAD, 377, f"Day, month and year assume {cfg['hours']:g} hours a day"
-                  f" from {clock(cfg['on_from'])}, at the current watts.", 11, MUTED)
+                  + (f" from {clock(cfg['on_from'])}" if cfg["hours"] < 24 else "")
+                  + ", at the current watts.", 11, MUTED)
 
         # history
         self.box(PAD, 404, right, 562, CARD)
@@ -1139,7 +1140,11 @@ class Window(Painter):
                     self.text((at(a) + at(b)) / 2, y + 13,
                               f"{cfg['currency']}{cfg[key + '_price']:.2f}", 12,
                               RATE_INK[key], True, "center")
-            self.text(at(start), y + 32, clock(start), 11, MUTED, anchor="n")
+            if is_flat(cfg):
+                self.text(x0, y + 36, "The same price all day", 12, MUTED)
+            else:
+                self.text(at(start), y + 32, clock(start), 11, MUTED,
+                          anchor="nw" if start < 1 else "n")
         now = at(hour)           # pointer above the bar, clear of the prices
         self.canvas.create_polygon(
             [self.px(v) for v in (now - 6, y - 10, now + 6, y - 10, now, y - 2)],
