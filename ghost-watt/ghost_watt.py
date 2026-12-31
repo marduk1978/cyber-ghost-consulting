@@ -686,6 +686,18 @@ class Painter:
         box.insert(0, value if isinstance(value, str) else f"{value:g}")
         return box
 
+    def place(self, win, parent=None, spare=0):
+        """Open a window beside its parent, or centered, and clear of the taskbar."""
+        win.update_idletasks()
+        width, height = win.winfo_reqwidth(), win.winfo_reqheight() + self.px(spare)
+        x = (win.winfo_screenwidth() - width) // 2
+        y = self.px(60)
+        if parent:
+            x, y = parent.winfo_rootx() + self.px(40), parent.winfo_rooty()
+        x = min(x, win.winfo_screenwidth() - width - self.px(10))
+        y = min(y, win.winfo_screenheight() - height - self.px(90))
+        win.geometry(f"+{max(x, 0)}+{max(y, 0)}")
+
     def swatch(self, x, y, key):
         self.canvas.create_rectangle(
             self.px(x), self.px(y - 5), self.px(x + 10), self.px(y + 5),
@@ -718,6 +730,7 @@ class HistoryWindow(Painter):
         win.bind("<Left>", lambda _event: self.move(-1))
         win.bind("<Right>", lambda _event: self.move(1))
         win.bind("<Escape>", lambda _event: win.destroy())
+        self.place(win, parent.root)
         win.focus_set()
         self.draw()
 
@@ -912,6 +925,8 @@ class SetupWindow(Painter):
             side="left", padx=(self.px(10), 0))
         win.protocol("WM_DELETE_WINDOW", self.close)
         win.bind("<Return>", self.finish)
+        # Leave room for the time-of-day prices to unfold.
+        self.place(win, None if done else parent.root, spare=80)
         win.lift()
         win.focus_force()
 
@@ -1032,6 +1047,7 @@ class Window(Painter):
         self.history = collections.deque(maxlen=150)
         if SYSTEM == "Darwin":   # make Cmd+Q close normally, so history is saved
             root.createcommand("tk::mac::Quit", root.destroy)
+        self.place(root)
         if setup:                # nothing is recorded until setup is done
             root.withdraw()
             SetupWindow(self, self.start)
@@ -1043,6 +1059,8 @@ class Window(Painter):
     def start(self):
         if self.root.state() == "withdrawn":
             self.root.deiconify()
+            self.root.update_idletasks()
+            self.place(self.root)
         threading.Thread(target=self.worker, daemon=True).start()
         self.refresh()
 
@@ -1285,6 +1303,7 @@ class Window(Painter):
             row=row + 3, column=0, columnspan=3, sticky="ew", pady=(self.px(8), 0))
         win.bind("<Return>", save)
         win.bind("<Escape>", lambda _event: win.destroy())
+        self.place(win, self.root)
         win.focus_set()
 
 
