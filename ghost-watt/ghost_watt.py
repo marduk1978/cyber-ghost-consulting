@@ -46,7 +46,7 @@ def run(cmd):
     """Return a command's output, or "" if it is missing or fails."""
     try:
         return subprocess.run(
-            cmd, capture_output=True, text=True, timeout=8, check=True,
+            cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=8, check=True,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         ).stdout
     except (OSError, subprocess.SubprocessError):
@@ -391,6 +391,30 @@ def login_enabled():
         return False
 
 
+def login_command():
+    """The command to run at login, after making any copy of the app it needs."""
+    packaged = getattr(sys, "frozen", False)     # the double-click version
+    if packaged and SYSTEM == "Darwin":
+        if "/AppTranslocation/" in sys.executable:   # macOS ran a temporary copy
+            raise OSError("move Ghost Watt to Applications and reopen it first")
+        return [sys.executable, "--background"]
+    if SYSTEM == "Windows" and not packaged and "WindowsApps" in sys.base_prefix:
+        raise OSError("this needs Python from python.org")
+
+    # Run from a copy, so it still works if the download is moved or deleted.
+    os.makedirs(DATA_DIR, exist_ok=True)
+    source = sys.executable if packaged else os.path.abspath(__file__)
+    copy = os.path.join(DATA_DIR, "Ghost Watt.exe" if packaged else "power_monitor.py")
+    if os.path.realpath(source) != os.path.realpath(copy):
+        shutil.copy(source, copy)
+    if packaged:
+        return [copy, "--background"]
+    python = os.path.join(os.path.dirname(sys.executable), "pythonw.exe")
+    if SYSTEM != "Windows" or not os.path.exists(python):
+        python = sys.executable
+    return [python, copy, "--background"]
+
+
 def set_login(on):
     """Turn starting at login on or off. Raises OSError if it can't."""
     if not on:
@@ -405,34 +429,23 @@ def set_login(on):
             os.remove(login_file())
         return
 
-    if SYSTEM == "Windows" and "WindowsApps" in sys.base_prefix:
-        raise OSError("start at login needs Python from python.org")
-    # Run from a copy, so it still works if the download is moved or deleted.
-    os.makedirs(DATA_DIR, exist_ok=True)
-    script = os.path.join(DATA_DIR, "power_monitor.py")
-    source = os.path.abspath(__file__)
-    if os.path.realpath(source) != os.path.realpath(script):
-        shutil.copyfile(source, script)
+    command = login_command()
     if SYSTEM == "Windows":
         import winreg
-        python = os.path.join(os.path.dirname(sys.executable), "pythonw.exe")
-        if not os.path.exists(python):
-            python = sys.executable
         with winreg.CreateKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as key:
             winreg.SetValueEx(key, LOGIN_NAME, 0, winreg.REG_SZ,
-                              f'"{python}" "{script}" --background')
+                              subprocess.list2cmdline(command))
         return
     os.makedirs(os.path.dirname(login_file()), exist_ok=True)
     if SYSTEM == "Darwin":
         with open(login_file(), "wb") as f:
             plistlib.dump({"Label": "local.powermonitor", "RunAtLoad": True,
                            "ProcessType": "Interactive",
-                           "ProgramArguments": [sys.executable, script,
-                                                "--background"]}, f)
+                           "ProgramArguments": command}, f)
     else:
         with open(login_file(), "w") as f:
             f.write("[Desktop Entry]\nType=Application\nName=Ghost Watt\n"
-                    f'Exec="{sys.executable}" "{script}" --background\n')
+                    "Exec=" + " ".join(f'"{part}"' for part in command) + "\n")
 
 
 # ---------------------------------------------------------------- meter
@@ -766,6 +779,8 @@ class Window(Painter):
                 pass
         self.root = root = tk.Tk()
         root.title("Ghost Watt")
+        if SYSTEM == "Windows" and getattr(sys, "frozen", False):
+            root.iconbitmap(default=sys.executable)
         root.configure(bg=BG)
         root.resizable(False, False)
         self.scale = max(root.winfo_fpixels("1i") / 96, 1.0)

@@ -76,7 +76,7 @@ class HistoryTests(unittest.TestCase):
         self.dir = folder.name
         self.path = os.path.join(self.dir, "history.json")
         for patch in (mock.patch.object(pm, "DATA_DIR", self.dir + "/data"),
-                      mock.patch.dict(os.environ, HOME=self.dir)):
+                      mock.patch.dict(os.environ, HOME=self.dir, USERPROFILE=self.dir)):
             patch.start()
             self.addCleanup(patch.stop)
 
@@ -172,9 +172,25 @@ class HistoryTests(unittest.TestCase):
             pm.set_login(True)
             self.assertTrue(pm.login_enabled())
             self.assertRegex(values["PowerMonitor"],
-                             r'^".+" ".+power_monitor\.py" --background$')
+                             r'power_monitor\.py"? --background$')
             pm.set_login(False)
             self.assertFalse(pm.login_enabled())
+
+    def test_login_packaged(self):
+        exe = os.path.join(self.dir, "Download.exe")
+        with open(exe, "w") as f:
+            f.write("app")
+        with mock.patch.object(sys, "frozen", True, create=True), \
+                mock.patch.object(sys, "executable", exe):
+            with mock.patch.object(pm, "SYSTEM", "Windows"):
+                copy, flag = pm.login_command()
+                self.assertEqual(flag, "--background")
+                with open(copy) as f:
+                    self.assertEqual(f.read(), "app")
+            with mock.patch.object(pm, "SYSTEM", "Darwin"):
+                self.assertEqual(pm.login_command(), [exe, "--background"])
+                with mock.patch.object(sys, "executable", "/x/AppTranslocation/y"):
+                    self.assertRaises(OSError, pm.login_command)
 
 
 if __name__ == "__main__":
