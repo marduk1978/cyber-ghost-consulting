@@ -7,9 +7,13 @@ Shows how many watts your computer is using and what that costs.
 
 ## Run it
 
-1. Install Python 3 from https://www.python.org/downloads/ (Windows: tick "Add Python to PATH").
-2. Run `python ghost_watt.py` (Mac/Linux: `python3 ghost_watt.py`).
-3. Click **Settings** and check the three rates and their start hours against your electric bill.
+Download the double-click app for Windows or Mac from
+https://cyberghostconsulting.com/ghost-watt/, which also explains the warning you'll
+see the first time. Then open **Settings** and check the three rates and their start
+hours against your electric bill.
+
+Or run it with Python 3.8 or newer (Linux: install `python3-tk` first):
+`python ghost_watt.py` (Mac/Linux: `python3 ghost_watt.py`).
 
 Terminal version: `python ghost_watt.py --cli`
 
@@ -39,7 +43,7 @@ Click **History** for the monthly view, or **Export for Excel** for a spreadshee
 - Everything stays on your computer, in the `.power_monitor` folder in your home
   folder. (The app was first called Power Monitor.)
 
-To update, close the app, then run the new `ghost_watt.py` once. That also
+To update, close the app, then open the new version once. That also
 updates the copy that starts at login.
 
 ## How accurate is it?
@@ -57,3 +61,9 @@ plug-in wall power meter.
 
 "Power output" here means the power the computer draws, not the rating printed
 on its power supply.
+
+## Making a release
+
+Every change is built and run on Windows and Mac by `.github/workflows/ghost-watt.yml`.
+Pushing a tag such as `ghost-watt-v1.0` also publishes the apps as a GitHub release,
+which the website's download buttons point to.

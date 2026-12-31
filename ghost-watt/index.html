@@ -92,10 +92,10 @@
         <h1>See what your computer costs to run.</h1>
         <p class="lead">Ghost Watt is a free app that shows how much power your computer is using, what that costs right now, and what it adds up to each month.</p>
         <div class="actions">
-          <a class="btn" href="/ghost-watt/ghost_watt.py" download="ghost_watt.py">Download Ghost Watt</a>
-          <a class="btn secondary" href="#install">How to install</a>
+          <a class="btn" href="https://github.com/marduk1978/cyber-ghost-consulting/releases/latest/download/GhostWatt.exe">Download for Windows</a>
+          <a class="btn" href="https://github.com/marduk1978/cyber-ghost-consulting/releases/latest/download/GhostWatt-Mac-Apple.zip">Download for Mac</a>
         </div>
-        <p class="small">For Windows, Mac and Linux. Needs Python 3.8 or newer, which is also free.</p>
+        <p class="small">The Mac download is for Apple chips (M1 or newer). There is also a version for <a href="https://github.com/marduk1978/cyber-ghost-consulting/releases/latest/download/GhostWatt-Mac-Intel.zip">Intel Macs</a>, and one for <a href="#python">Linux</a>. Your computer will show a warning the first time, so <a href="#install">read how to open it</a>.</p>
       </div>
       <img src="/ghost-watt/screenshot.png" width="920" height="1280" alt="Ghost Watt main window: current watts, the electricity rate in effect, cost per hour, day, month and year, and a chart of recent power use. Sample data." />
     </section>
@@ -116,31 +116,45 @@
     </section>
 
     <section id="install">
-      <h2>Install it</h2>
-      <p>First install Python from <a href="https://www.python.org/downloads/">python.org</a>. Then download <a href="/ghost-watt/ghost_watt.py" download="ghost_watt.py">ghost_watt.py</a> to your Downloads folder and follow the steps for your computer.</p>
+      <h2>Open it the first time</h2>
+      <p>Ghost Watt isn't signed with a paid Microsoft or Apple certificate yet, so your computer will warn you that it doesn't recognize the maker. Only continue if you downloaded it from this page.</p>
       <div class="grid">
         <div>
           <h3>Windows</h3>
-          <p>Open the Start menu, type <code>cmd</code> and press Enter. Paste this and press Enter:</p>
-          <pre><code>python "%USERPROFILE%\Downloads\ghost_watt.py"</code></pre>
-          <p class="small">Start at login doesn't work with the Microsoft Store version of Python, so use the one from python.org.</p>
+          <ol>
+            <li>Open <code>GhostWatt.exe</code> from your Downloads folder.</li>
+            <li>If you see "Windows protected your PC", click <strong>More info</strong>, then <strong>Run anyway</strong>.</li>
+          </ol>
+          <p class="small">On a work computer, your IT department may block it.</p>
         </div>
         <div>
           <h3>Mac</h3>
-          <p>Open Terminal, paste this and press Return:</p>
-          <pre><code>/Library/Frameworks/Python.framework/Versions/Current/bin/python3 ~/Downloads/ghost_watt.py</code></pre>
-          <p class="small">The long path matters. The Python that comes from Apple can show a blank window.</p>
+          <ol>
+            <li>Double-click the zip file, then drag <strong>Ghost Watt</strong> into your Applications folder.</li>
+            <li>Open it. When the warning appears, click <strong>Done</strong>.</li>
+            <li>Go to <strong>System Settings &gt; Privacy &amp; Security</strong>, scroll down and click <strong>Open Anyway</strong>.</li>
+          </ol>
         </div>
         <div>
-          <h3>Linux</h3>
-          <p>Install your distribution's Tk package (<code>python3-tk</code> on Ubuntu and Debian), then run:</p>
-          <pre><code>python3 ~/Downloads/ghost_watt.py</code></pre>
+          <h3>Check your download</h3>
+          <p>To confirm a file is exactly the one we built, compare its SHA-256 checksum with <a href="https://github.com/marduk1978/cyber-ghost-consulting/releases/latest/download/SHA256SUMS.txt">our list</a>.</p>
         </div>
         <div>
           <h3>Updating</h3>
-          <p>Close the app, download the new file over the old one, and run it once. Your settings and history are kept, including those from Power Monitor, the app's first name.</p>
+          <p>Close the app, download the new version over the old one, and open it once. Your settings and history are kept, including those from Power Monitor, the app's first name.</p>
         </div>
       </div>
+    </section>
+
+    <section id="python">
+      <h2>Linux, or if you prefer Python</h2>
+      <p>The same app is available as <a href="/ghost-watt/ghost_watt.py" download="ghost_watt.py">a single Python file</a>. It needs Python 3.8 or newer. On Windows and Mac, use the one from <a href="https://www.python.org/downloads/">python.org</a>. On Ubuntu and Debian, install <code>python3-tk</code> first. Then run:</p>
+      <h3>Windows</h3>
+      <pre><code>python "%USERPROFILE%\Downloads\ghost_watt.py"</code></pre>
+      <h3>Mac</h3>
+      <pre><code>/Library/Frameworks/Python.framework/Versions/Current/bin/python3 ~/Downloads/ghost_watt.py</code></pre>
+      <h3>Linux</h3>
+      <pre><code>python3 ~/Downloads/ghost_watt.py</code></pre>
     </section>
 
     <section>
@@ -177,7 +191,7 @@
       <div>
         <h2>Is it private?</h2>
         <p>Yes. The app never connects to the internet. There is no account and no tracking, and your settings and history stay in your home folder on that computer.</p>
-        <p>You don't have to take our word for it: the whole app is one file, and <a href="https://github.com/marduk1978/cyber-ghost-consulting/tree/main/ghost-watt">the code is on GitHub</a>.</p>
+        <p>You don't have to take our word for it: <a href="https://github.com/marduk1978/cyber-ghost-consulting/tree/main/ghost-watt">all the code is on GitHub</a>, where the downloads are built from it automatically.</p>
       </div>
     </section>
 
